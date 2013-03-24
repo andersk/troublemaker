@@ -1,0 +1,65 @@
+#!/usr/bin/python3
+from __future__ import unicode_literals
+import os
+import signal
+import socket
+import subprocess
+import sys
+
+if not 'TROUBLEMAKER_SOCKET' in os.environ:
+    sys.stderr.write('error: missing TROUBLEMAKER_SOCKET in environment\n')
+    sys.exit(-1)
+
+sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+sock.connect(os.environ['TROUBLEMAKER_SOCKET'])
+
+tm = sock.makefile('wb')
+
+try:
+    out = sys.stdout.buffer
+except AttributeError:
+    out = sys.stdout
+
+p = subprocess.Popen([sys.argv[0], '--print-data-base'] + sys.argv[1:], executable='make', stdout=subprocess.PIPE)
+make_out = p.stdout
+
+for line in make_out:
+    if line.startswith(b'# GNU Make '):
+        for line in make_out:
+            if line.startswith(b'# Make data base,') or \
+                    (line != b'\n' and not line.startswith(b'# ')):
+                break
+        else:
+            break
+
+    if line == b'\n':
+        for line in make_out:
+            if line.startswith(b'# Make data base,'):
+                break
+            out.write(b'\n')
+            if line != b'\n':
+                break
+
+    if line.startswith(b'# Make data base,'):
+        tm.write(line)
+        for line in make_out:
+            tm.write(line)
+            if line.startswith(b'# Finished Make data base '):
+                tm.flush()
+                break
+        else:
+            break
+        try:
+            line = next(make_out)
+        except StopIteration:
+            break
+        if line == b'\n':
+            continue
+
+    out.write(line)
+
+p.wait()
+if p.returncode < 0:
+    signal.signal(-p.returncode, signal.SIG_DFL)
+    os.kill(os.getpid(), -p.returncode)
+sys.exit(p.returncode)
