@@ -1,4 +1,6 @@
-#include <sys/fanotify.h>
+#include "troublemaker.h"
+#include "fanotify.h"
+#include "process.h"
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -11,7 +13,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
-#include <exception>
 #include <fcntl.h>
 #include <fstream>
 #include <iostream>
@@ -27,11 +28,6 @@
 
 using namespace std;
 using namespace std::tr1;
-
-runtime_error die_errno(const string &s)
-{
-    return runtime_error(s + ": " + strerror(errno));
-}
 
 string read_file(const char *path)
 {
@@ -236,13 +232,20 @@ struct ProcData {
     }
 };
 
-struct Collector
+struct Collector : FANotify
 {
     Makes all_makes;
     Files all_files;
     unordered_map<pid_t, ProcData> procs;
 
-    void event(int fan_fd, const struct fanotify_event_metadata &event)
+    Collector() : FANotify(FAN_CLOEXEC | FAN_CLASS_CONTENT, O_RDONLY | O_CLOEXEC) {}
+
+    void start()
+    {
+	mark(FAN_MARK_ADD | FAN_MARK_MOUNT, FAN_OPEN_PERM | FAN_CLOSE | FAN_ONDIR, AT_FDCWD, ".");
+    }
+
+    void on_event(const struct fanotify_event_metadata &event)
     {
 	if (event.vers < FANOTIFY_METADATA_VERSION)
 	    throw runtime_error("kernel fanotify version too old");
@@ -282,9 +285,7 @@ struct Collector
 	    struct fanotify_response response;
 	    response.fd = event.fd;
 	    response.response = FAN_ALLOW;
-	    if (TEMP_FAILURE_RETRY(write(fan_fd, &response, sizeof(response))) !=
-		sizeof(response))
-		throw runtime_error("could not write fanotify response");
+	    respond(response);
 	}
 
 	if (event.fd != FAN_NOFD)
@@ -293,37 +294,14 @@ struct Collector
     }
 };
 
-Collector collect(int fan_fd)
-{
-    Collector collector;
-    while (true) {
-	char buf[4096];
-	int len;
-	len = read(fan_fd, buf, sizeof(buf));
-	if (len == -1) {
-	    if (errno == EAGAIN || errno == EWOULDBLOCK)
-		break;
-	    else if (errno == EINTR)
-		continue;
-	    else
-		throw die_errno("read");
-	}
-
-	for (const struct fanotify_event_metadata *event = reinterpret_cast<const struct fanotify_event_metadata *>(buf);
-	     FAN_EVENT_OK(event, len); event = FAN_EVENT_NEXT(event, len))
-	    collector.event(fan_fd, *event);
-    }
-    return collector;
-}
-
-int fan_fd;
+static Collector *the_collector;
 
 void sigchld_handler(int)
 {
-    fcntl(fan_fd, F_SETFL, fcntl(fan_fd, F_GETFL) | O_NONBLOCK);
+    the_collector->set_blocking(false);
 }
 
-int main(int argc, char **argv)
+static void setup()
 {
     if (getenv("MAKELEVEL") != NULL)
 	throw runtime_error("cannot run inside make");
@@ -334,16 +312,16 @@ int main(int argc, char **argv)
 	throw die_errno("mount");
     if (chdir(get_current_dir_name()) != 0)
 	throw die_errno("chdir");
+}
 
-    fan_fd = fanotify_init(FAN_CLOEXEC | FAN_CLASS_CONTENT, O_RDONLY | O_CLOEXEC);
-    if (fan_fd == -1)
-	throw die_errno("fanotify_init");
+static int run(int argc, const char *const *argv)
+{
+    Collector collector;
 
     if (seteuid(getuid()) != 0)
 	throw die_errno("setuid");
 
-    if (fanotify_mark(fan_fd, FAN_MARK_ADD | FAN_MARK_MOUNT, FAN_OPEN_PERM | FAN_CLOSE | FAN_ONDIR, AT_FDCWD, ".") != 0)
-	throw die_errno("fanotify_mark");
+    collector.start();
 
     if (setenv("MAKEFILES", TROUBLEMAKER_MK, 1) != 0)
 	throw die_errno("setenv");
@@ -352,49 +330,35 @@ int main(int argc, char **argv)
     argv2.push_back("make");
     argv2.insert(argv2.end(), argv + 1, argv + argc + 1);
 
+    the_collector = &collector;
     struct sigaction act_chld;
     act_chld.sa_handler = sigchld_handler;
     if (sigemptyset(&act_chld.sa_mask) != 0)
 	throw die_errno("sigemptyset");
     act_chld.sa_flags = SA_NOCLDSTOP;
-    if (sigaction(SIGCHLD, &act_chld, NULL) != 0)
-	throw die_errno("sigaction");
+    PushSigAction push_act_chld(SIGCHLD, act_chld);
 
-    struct sigaction act_int, oldact_int;
-    act_int.sa_handler = SIG_IGN;
-    if (sigemptyset(&act_int.sa_mask) != 0)
-	throw die_errno("sigemptyset");
-    act_int.sa_flags = 0;
-    if (sigaction(SIGINT, &act_int, &oldact_int) != 0)
-	throw die_errno("sigaction");
+    PushSigAction push_act_int(SIGINT, act_ignore());
 
     pid_t pid = TEMP_FAILURE_RETRY(fork());
     if (pid == -1) {
 	throw die_errno("fork");
     } else if (pid == 0) {
-	sigaction(SIGINT, &oldact_int, NULL);
+	push_act_int.restore();
 	execvp(argv2[0], const_cast<char *const *>(argv2.data()));
 	clog << argv2[0] << ": " << strerror(errno) << endl;
 	_exit(-1);
     }
+    ChildProcess proc(pid);
 
-    try {
-	collect(fan_fd);
-	if (TEMP_FAILURE_RETRY(close(fan_fd)) != 0)
-	    clog << "close: " << strerror(errno) << endl;
-    } catch (exception &) {
-	if (TEMP_FAILURE_RETRY(close(fan_fd)) != 0)
-	    clog << "close: " << strerror(errno) << endl;
-	if (TEMP_FAILURE_RETRY(waitpid(pid, NULL, 0)) == -1)
-	    throw die_errno("waitpid");
-	throw;
-    };
+    collector.poll();
+    return proc.wait();
+}
 
-    int status;
-    if (TEMP_FAILURE_RETRY(waitpid(pid, &status, 0)) == -1)
-	throw die_errno("waitpid");
-    sigaction(SIGINT, &oldact_int, NULL);
-
+int main(int argc, char **argv)
+{
+    setup();
+    int status = run(argc, argv);
     if (WIFEXITED(status))
 	exit(WEXITSTATUS(status));
     if (WIFSIGNALED(status))
