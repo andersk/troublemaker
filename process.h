@@ -11,8 +11,10 @@
 
 struct ChildProcess {
     const int pid;
+    bool done;
+    int status;
 
-    ChildProcess(pid_t pid) : pid(pid) {}
+    ChildProcess(pid_t pid) : pid(pid), done(false), status(-1) {}
 
     ~ChildProcess()
     {
@@ -21,9 +23,11 @@ struct ChildProcess {
 
     int wait()
     {
-	int status;
-	if (TEMP_FAILURE_RETRY(waitpid(pid, &status, 0)) == -1)
+	if (!done && TEMP_FAILURE_RETRY(waitpid(pid, &status, 0)) == -1) {
+	    done = true;
 	    throw die_errno("waitpid");
+	}
+	done = true;
 	return status;
     }
 };
