@@ -176,7 +176,7 @@ struct ProcData {
 		    }
 		}
 		if (q.empty()) {
-		    clog << "bad read: " << file.name << endl;
+		    clog << "troublemaker: bad read: " << file.name << endl;
 		    clog << " written by";
 		    for (unordered_set<Target *>::const_iterator t1 = file.writers.begin();
 			 t1 != file.writers.end(); t1++)
@@ -214,7 +214,7 @@ struct ProcData {
 		}
 	    }
 	    if (!file.readers.empty()) {
-		clog << "bad write: " << file.name << endl;
+		clog << "troublemaker: bad write: " << file.name << endl;
 		file.readers.clear();
 	    }
 	    file.writers.clear();
@@ -265,7 +265,7 @@ struct Collector : FANotify
 		if ((st.st_mode & (S_IXUSR | S_IFDIR)) == S_IXUSR) {
 		    // FIXME: Trying to read /proc/PID/environ from a
 		    // process in mid-exec() will deadlock!
-		    clog << "skipping executable " << filename << endl;
+		    clog << "troublemaker: skipping executable " << filename << endl;
 		} else {
 		    ostringstream env_filename;
 		    env_filename << "/proc/" << event.pid << "/environ";
@@ -278,7 +278,7 @@ struct Collector : FANotify
 		proc.close(st, event.mask & FAN_CLOSE_WRITE);
 	    }
 	} else if (event.mask & FAN_Q_OVERFLOW) {
-	    clog << "warning: fanotify queue overflow" << endl;
+	    clog << "troublemaker: warning: fanotify queue overflow" << endl;
 	}
 
 	if (event.mask & FAN_ALL_PERM_EVENTS) {
@@ -290,7 +290,7 @@ struct Collector : FANotify
 
 	if (event.fd != FAN_NOFD)
 	    if (TEMP_FAILURE_RETRY(close(event.fd)) != 0)
-		clog << "close: " << strerror(errno) << endl;
+		clog << "troublemaker: close: " << strerror(errno) << endl;
     }
 };
 
@@ -346,7 +346,7 @@ static int run(int argc, const char *const *argv)
     } else if (pid == 0) {
 	push_act_int.restore();
 	execvp(argv2[0], const_cast<char *const *>(argv2.data()));
-	clog << argv2[0] << ": " << strerror(errno) << endl;
+	clog << "troublemaker: " << argv2[0] << ": " << strerror(errno) << endl;
 	_exit(-1);
     }
     ChildProcess proc(pid);
