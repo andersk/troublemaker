@@ -325,10 +325,6 @@ static int run(int argc, const char *const *argv)
 
     if (setenv("MAKEFILES", TROUBLEMAKER_MK, 1) != 0)
 	throw die_errno("setenv");
-    vector<const char *> argv2;
-    argv2.reserve(1 + argc);
-    argv2.push_back("make");
-    argv2.insert(argv2.end(), argv + 1, argv + argc + 1);
 
     the_collector = &collector;
     struct sigaction act_chld;
@@ -345,8 +341,8 @@ static int run(int argc, const char *const *argv)
 	throw die_errno("fork");
     } else if (pid == 0) {
 	push_act_int.restore();
-	execvp(argv2[0], const_cast<char *const *>(argv2.data()));
-	clog << "troublemaker: " << argv2[0] << ": " << strerror(errno) << endl;
+	execvp(argv[1], const_cast<char *const *>(argv + 1));
+	clog << "troublemaker: " << argv[1] << ": " << strerror(errno) << endl;
 	_exit(-1);
     }
     ChildProcess proc(pid);
