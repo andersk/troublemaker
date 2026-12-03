@@ -1,0 +1,4 @@
+$(obj)/gen.h:
+	echo gen > $@
+$(obj)/bar.o: $(obj)/gen.h
+	cat $< $(obj)/bar.h > $@

@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # From the release workflow, which publishes only if this passes.
+  workflow_call:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Superseded pull request runs can be canceled; every commit on main gets
+  # a complete run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Test (Rust ${{ matrix.rust }}, make ${{ matrix.make }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # The minimum supported version, from rust-version in Cargo.toml.
+        rust: [stable, "1.88"]
+        # The oldest supported GNU make, and the latest.
+        make: ["4.3", "4.4.1"]
+        include:
+          - make: "4.3"
+            make-sha256: e05fdde47c5f7ca45cb697e973894ff4f5d79e13b750ed57d7b66d8defc78e19
+          - make: "4.4.1"
+            make-sha256: dd16fb1d67bfab79a72f5e8390735c49e3e8e70b4945a15ab1f81ddb78658fb3
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        env:
+          RUST: ${{ matrix.rust }}
+        run: |
+          rustup toolchain install "$RUST" --profile minimal
+          rustup default "$RUST"
+      - name: Install GNU make
+        env:
+          MAKE_VERSION: ${{ matrix.make }}
+          MAKE_SHA256: ${{ matrix.make-sha256 }}
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --output make.tar.gz \
+            "https://ftp.gnu.org/gnu/make/make-$MAKE_VERSION.tar.gz"
+          echo "$MAKE_SHA256  make.tar.gz" | sha256sum --check
+          tar -xzf make.tar.gz
+          cd "make-$MAKE_VERSION"
+          ./configure --quiet --prefix="$RUNNER_TEMP/make"
+          make --silent -j"$(nproc)" install
+          echo "$RUNNER_TEMP/make/bin" >> "$GITHUB_PATH"
+      - run: make --version
+      - run: cargo test --locked
+
+  package:
+    name: Package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - run: cargo package --locked
+      # What crates.io users get, without the repository around it.
+      - name: Test the packaged crate
+        run: |
+          cd target/package/troublemaker-*/
+          cargo test --locked
+
+  clippy:
+    name: Lint
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+      - run: cargo clippy --locked --all-targets -- --deny warnings
+
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt
+          rustup default stable
+      - run: cargo fmt --check

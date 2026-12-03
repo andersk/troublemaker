@@ -1,0 +1,5 @@
+$(obj)/built-in.a: $(obj)/foo.o $(obj)/bar.o
+	cat $^ > $@
+include $(obj)/Kbuild
+$(obj)/%.o: $(obj)/%.c
+	cat $< $(dir $@)gen.h > $@ 2>/dev/null; true

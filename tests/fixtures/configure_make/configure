@@ -1,0 +1,16 @@
+#!/bin/sh
+# Like configure's tests of make: makefiles, and a directory, that are gone
+# by the end of the build.
+printf 'all:\n\t@echo "@@@%%%%%%=$(MAKE)=@@@%%%%%%"\n' > conftest.make
+make -f conftest.make >/dev/null
+rm -f conftest.make
+mkdir conftest.dir
+cd conftest.dir
+printf 'am__doit:\n\t@echo x > confinc.out\n' > confinc.mk
+make -s -f confinc.mk am__doit
+cd ..
+rm -rf conftest.dir
+mkdir conftest.sub
+printf 'all:\n\t@:\n' > conftest.sub/conftest.mk
+make -s -C conftest.sub -f conftest.mk
+rm -f conftest.sub/conftest.mk
