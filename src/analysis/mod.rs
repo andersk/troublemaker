@@ -522,9 +522,11 @@ pub fn analyze(model: &Model, options: &Options, resolver: &mut Resolver) -> Rep
     // create them.
     let mut ensured: HashMap<&str, BTreeSet<usize>> = HashMap::new();
     // The directories each stack found with stat, and those it looked for
-    // and didn't find.
+    // and didn't find (with the process that looked).
     let mut found: HashMap<&str, BTreeSet<usize>> = HashMap::new();
-    let mut missed: HashMap<&str, BTreeSet<usize>> = HashMap::new();
+    let mut missed: HashMap<&str, BTreeSet<(usize, u64)>> = HashMap::new();
+    // The processes that ran mkdir on each directory.
+    let mut made_by: HashMap<&str, HashSet<u64>> = HashMap::new();
     for access in &model.accesses {
         existed_before.entry(&*access.path).or_insert(matches!(
             access.op,
@@ -539,10 +541,14 @@ pub fn analyze(model: &Model, options: &Options, resolver: &mut Resolver) -> Rep
         let stack = analyzer.stack(access.pid, access.snap);
         if access.op.makes_dir() {
             ensured.entry(&*access.path).or_default().insert(stack);
+            made_by.entry(&*access.path).or_default().insert(access.pid);
         }
         match access.op {
             Op::DirExists => found.entry(&*access.path).or_default().insert(stack),
-            Op::Probe => missed.entry(&*access.path).or_default().insert(stack),
+            Op::Probe => missed
+                .entry(&*access.path)
+                .or_default()
+                .insert((stack, access.pid)),
             _ => false,
         };
         let in_recipe = analyzer.in_recipe(access.pid, access.snap);
@@ -558,12 +564,15 @@ pub fn analyze(model: &Model, options: &Options, resolver: &mut Resolver) -> Rep
 
     // A directory's creator that looked for it first (`test -d .libs ||
     // mkdir .libs`) shows the idiom its makefile uses: then the targets
-    // that found it with stat would have created it too.
+    // that found it with stat would have created it too. A mkdir that
+    // looks before creating (uutils's does) doesn't count.
     for (&path, stacks) in &found {
-        if let Some(ensurers) = ensured.get_mut(path)
-            && missed
-                .get(path)
-                .is_some_and(|m| ensurers.iter().any(|e| m.contains(e)))
+        let looked_first = |&(stack, pid): &(usize, u64)| {
+            ensured.get(path).is_some_and(|e| e.contains(&stack))
+                && !made_by.get(path).is_some_and(|m| m.contains(&pid))
+        };
+        if missed.get(path).is_some_and(|m| m.iter().any(looked_first))
+            && let Some(ensurers) = ensured.get_mut(path)
         {
             ensurers.extend(stacks);
         }

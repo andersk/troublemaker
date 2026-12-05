@@ -545,6 +545,11 @@ fn directory_looked_at_but_not_made() {
         &[race("e", "obj", &["obj"]), race("obj", "r", &["obj"])],
         Some(&["missing_dependency e -> obj", "missing_dependency r -> obj"]),
     );
+    expect_races_of_kinds(
+        "dir_test_mkdir_looks",
+        &[race("e", "obj", &["obj"]), race("obj", "r", &["obj"])],
+        Some(&["missing_dependency e -> obj", "missing_dependency r -> obj"]),
+    );
 }
 
 /// Depending on any target that makes sure a directory exists is enough.
