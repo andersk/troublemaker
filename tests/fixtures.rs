@@ -512,6 +512,17 @@ fn missing_interpreter_of_program_run_without_a_shell() {
     );
 }
 
+/// The same when the exec fails because the interpreter is still being
+/// written.
+#[test]
+fn busy_interpreter() {
+    expect_races_of_kinds(
+        "busy_interpreter",
+        &[race("c", "interp", &["interp"])],
+        Some(&["missing_dependency c -> interp"]),
+    );
+}
+
 /// Running a `#!` script reads its interpreter.
 #[test]
 fn script_interpreter() {

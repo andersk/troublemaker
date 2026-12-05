@@ -64,6 +64,16 @@ impl Tracer<'_> {
                 self.complete(pid, pending, rval);
             } else if rval == -i64::from(libc::ENOENT) {
                 self.not_found(pid, pending);
+            } else if matches!(pending.sys, Sys::Execve | Sys::Execveat) {
+                // The exec found the program, and failed for another reason
+                // (such as ETXTBSY, while another target is still writing it).
+                self.exec_labels(pid, &pending);
+                if let Some(program) = pending.exec_path {
+                    self.access(pid, program, Op::Read, true);
+                }
+                if let Some(interpreter) = pending.interpreter {
+                    self.access(pid, interpreter, Op::Read, true);
+                }
             } else if rval == -i64::from(libc::EEXIST) {
                 let a = pending.args;
                 let named = match pending.sys {
@@ -203,24 +213,7 @@ impl Tracer<'_> {
                 follow && !flags.is_some_and(nofollow),
             ),
             Sys::Execve | Sys::Execveat => {
-                // The failed lookup belongs to the program the process was
-                // going to run, which would have had the labels in the
-                // environment it was given.
-                let envp = if matches!(pending.sys, Sys::Execve) {
-                    a[2]
-                } else {
-                    a[3]
-                };
-                let labels = read_labels(pid, envp, pending.pointer_size);
-                if let Some(proc) = self.procs.get(&pid)
-                    && !labels.is_empty()
-                {
-                    let labels = self.interner.labels(labels);
-                    self.events.push(Event::Labels {
-                        pid: proc.id,
-                        labels,
-                    });
-                }
+                self.exec_labels(pid, &pending);
                 match (pending.exec_path, pending.interpreter) {
                     // The script is there; its interpreter isn't.
                     (Some(script), Some(interpreter)) => {
@@ -253,6 +246,28 @@ impl Tracer<'_> {
         };
         if let Some(named) = named {
             self.access(pid, named, Op::Probe, follow);
+        }
+    }
+
+    /// Give a process whose exec failed the labels of the program it was
+    /// going to run, which would have had them in the environment it was
+    /// given. Its failed lookups belong to that program.
+    fn exec_labels(&mut self, pid: libc::pid_t, pending: &Pending) {
+        let a = pending.args;
+        let envp = if matches!(pending.sys, Sys::Execve) {
+            a[2]
+        } else {
+            a[3]
+        };
+        let labels = read_labels(pid, envp, pending.pointer_size);
+        if let Some(proc) = self.procs.get(&pid)
+            && !labels.is_empty()
+        {
+            let labels = self.interner.labels(labels);
+            self.events.push(Event::Labels {
+                pid: proc.id,
+                labels,
+            });
         }
     }
 
