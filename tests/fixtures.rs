@@ -907,29 +907,34 @@ fn command_keeps_signal_mask() {
     };
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("Makefile"), "all: ;\n").unwrap();
-    // (Make resets the mask for its recipes.)
-    let mut command = Command::new(env!("CARGO_BIN_EXE_troublemaker"));
-    command
-        .args(["--", "sh", "-c", "cat /proc/self/status && make -s"])
-        .current_dir(dir.path());
-    // SAFETY: only async-signal-safe calls.
-    unsafe {
-        command.pre_exec(|| {
-            let mut set: libc::sigset_t = std::mem::zeroed();
-            libc::sigemptyset(&raw mut set);
-            libc::sigaddset(&raw mut set, libc::SIGUSR1);
-            libc::sigprocmask(libc::SIG_BLOCK, &raw const set, std::ptr::null_mut());
-            libc::signal(libc::SIGCHLD, libc::SIG_IGN);
-            Ok(())
-        })
+    let run = |command: &[&str]| {
+        let mut troublemaker = Command::new(env!("CARGO_BIN_EXE_troublemaker"));
+        troublemaker.arg("--").args(command).current_dir(dir.path());
+        // SAFETY: only async-signal-safe calls.
+        unsafe {
+            troublemaker.pre_exec(|| {
+                let mut set: libc::sigset_t = std::mem::zeroed();
+                libc::sigemptyset(&raw mut set);
+                libc::sigaddset(&raw mut set, libc::SIGUSR1);
+                libc::sigprocmask(libc::SIG_BLOCK, &raw const set, std::ptr::null_mut());
+                libc::signal(libc::SIGCHLD, libc::SIG_IGN);
+                Ok(())
+            })
+        };
+        troublemaker.output().unwrap()
     };
-    let output = command.output().unwrap();
+    // Not through a shell: dash (Debian's sh) clears the mask, and make
+    // resets it for its recipes.
+    let output = run(&["cat", "/proc/self/status"]);
     let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success());
+    assert_eq!(field(&stdout, "SigBlk:"), 1 << (libc::SIGUSR1 - 1));
+    assert_ne!(field(&stdout, "SigIgn:") & 1 << (libc::SIGCHLD - 1), 0);
+    // Tracing make and asking it for its rules still work.
+    let output = run(&["make", "-s"]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
     assert_eq!(stderr, "troublemaker: no problems found\n");
-    assert_eq!(field(&stdout, "SigBlk:"), 1 << (libc::SIGUSR1 - 1));
-    assert_ne!(field(&stdout, "SigIgn:") & 1 << (libc::SIGCHLD - 1), 0);
 }
 
 /// With standard error a pipe that nobody reads, troublemaker still exits
