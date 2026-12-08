@@ -19,8 +19,20 @@ troublemaker: found 1 race
 
 ## Installation
 
-troublemaker runs on x86_64 Linux, with GNU make 4.3 or later. With Rust 1.88 or
-later:
+troublemaker runs on x86_64 Linux, with GNU make 4.3 or later. Each
+[release](https://github.com/andersk/troublemaker/releases) has a binary, for
+glibc 2.34 or later, which
+[cargo-binstall](https://github.com/cargo-bins/cargo-binstall) installs:
+
+```
+cargo binstall troublemaker
+```
+
+Each binary has an attestation that the release workflow built it, which
+`gh attestation verify troublemaker-*.tar.gz --repo andersk/troublemaker`
+checks.
+
+Or, to build it with Rust 1.88 or later:
 
 ```
 cargo install --locked troublemaker
